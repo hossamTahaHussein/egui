@@ -1958,6 +1958,48 @@ fn segment_into_runs(
             raster: None,
         });
     }
+
+    // Spaces between right-to-left words take those words' face (an Arabic word's space is the
+    // Arabic face's, not the Latin one's that comes first in the family).
+    let spans: Vec<(FontFaceKey, Range<usize>, u8, bool)> = out
+        .iter()
+        .map(|r| {
+            (
+                r.font_key,
+                r.byte_range.start.0..r.byte_range.end.0,
+                r.bidi_level,
+                r.raster.is_some(),
+            )
+        })
+        .collect();
+    for i in rtl_space_joins(text, &spans).into_iter().rev() {
+        let end = out[i + 1].byte_range.end;
+        out[i - 1].byte_range.end = end;
+        out.drain(i..=i + 1);
+    }
+}
+
+/// The runs (`key`, byte range, bidi level, rastered) of only spaces, right to left, between two
+/// runs of one face at that level: they join their neighbours' face. Emoji and other faces keep
+/// their own (their runs differ).
+fn rtl_space_joins<K: PartialEq>(text: &str, runs: &[(K, Range<usize>, u8, bool)]) -> Vec<usize> {
+    let spaces = |r: &Range<usize>| {
+        text.get(r.clone())
+            .is_some_and(|t| !t.is_empty() && t.chars().all(|c| c == ' ' || c == '\u{00A0}'))
+    };
+    (1..runs.len().saturating_sub(1))
+        .filter(|&i| {
+            let (p, s, n) = (&runs[i - 1], &runs[i], &runs[i + 1]);
+            !p.3 && !s.3
+                && !n.3
+                && s.2 % 2 == 1
+                && p.2 == s.2
+                && n.2 == s.2
+                && p.0 == n.0
+                && s.0 != p.0
+                && spaces(&s.1)
+        })
+        .collect()
 }
 
 /// The result of the bidi algorithm (UAX #9) on the text of a job, up to rule I2.
@@ -3542,6 +3584,46 @@ mod tests {
     ///
     /// The shaper returns a right-to-left run in visual order, with decreasing
     /// cluster offsets. Such a run must still produce one glyph per character.
+    /// Spaces between right-to-left words join the words' face; elsewhere they keep theirs.
+    #[test]
+    fn spaces_between_right_to_left_words_take_their_face() {
+        // مرحبا بكم: Arabic face 2, the space in face 1 (the family's first).
+        let text = "مرحبا بكم";
+        let runs = [
+            (2, 0..10, 1, false),
+            (1, 10..11, 1, false),
+            (2, 11..17, 1, false),
+        ];
+        assert_eq!(super::rtl_space_joins(text, &runs), vec![1]);
+        // Left to right, an emoji's own face, a rastered neighbour, or words in two faces: kept.
+        let ltr = [
+            (2, 0..10, 0, false),
+            (1, 10..11, 0, false),
+            (2, 11..17, 0, false),
+        ];
+        assert!(super::rtl_space_joins(text, &ltr).is_empty());
+        let raster = [
+            (2, 0..10, 1, true),
+            (1, 10..11, 1, false),
+            (2, 11..17, 1, false),
+        ];
+        assert!(super::rtl_space_joins(text, &raster).is_empty());
+        let two = [
+            (2, 0..10, 1, false),
+            (1, 10..11, 1, false),
+            (3, 11..17, 1, false),
+        ];
+        assert!(super::rtl_space_joins(text, &two).is_empty());
+        // Not spaces: a Latin word between Arabic ones keeps its face.
+        let word = "مرحبا x بكم";
+        let runs = [
+            (2, 0..11, 1, false),
+            (1, 11..12, 1, false),
+            (2, 12..19, 1, false),
+        ];
+        assert!(super::rtl_space_joins(word, &runs).is_empty());
+    }
+
     #[test]
     fn test_right_to_left_run_glyph_count() {
         let pixels_per_point = 1.0;
