@@ -774,6 +774,27 @@ impl WidgetText {
         self.map_rich_text(|text| text.background_color(background_color))
     }
 
+    /// This text in the translation the context's translator gives (see
+    /// [`crate::Context::set_translator`]), for widgets that lay it out themselves; as it is
+    /// without a translator or a translation. A [`LayoutJob`] is left as given.
+    pub fn translated(self, ctx: &crate::Context) -> Self {
+        match self {
+            Self::Text(text) => match ctx.translate(&text) {
+                Some(t) => Self::Text(t),
+                None => Self::Text(text),
+            },
+            Self::RichText(rich) => match ctx.translate(&rich.text) {
+                Some(t) => {
+                    let mut rich = Arc::unwrap_or_clone(rich);
+                    rich.text = t;
+                    Self::RichText(Arc::new(rich))
+                }
+                None => Self::RichText(rich),
+            },
+            other => other,
+        }
+    }
+
     pub fn into_layout_job(
         self,
         style: &Style,
@@ -1066,5 +1087,27 @@ mod translator_tests {
         );
         ctx.set_translator(None);
         assert_eq!(lay("Paste".into()), "Paste");
+    }
+
+    /// A label lays its text out through [`WidgetText::into_layout_job`]: translated too.
+    #[test]
+    fn labels_are_translated() {
+        let ctx = Context::default();
+        ctx.set_translator(Some(std::sync::Arc::new(|t: &str| {
+            (t == "Paste").then(|| "لصق".to_owned())
+        })));
+        let mut shown = Vec::new();
+        ctx.run_ui(Default::default(), |ui| {
+            for text in [
+                WidgetText::from("Paste"),
+                RichText::new("Paste").strong().into(),
+            ] {
+                let (_, galley, _) = crate::Label::new(text).layout_in_ui(ui);
+                shown.push(galley.text().to_owned());
+            }
+        })
+        .textures_delta
+        .clear();
+        assert_eq!(shown, ["لصق", "لصق"]);
     }
 }
