@@ -861,6 +861,7 @@ impl WidgetText {
     ) -> Arc<Galley> {
         match self {
             Self::Text(text) => {
+                let text = ctx.translate(&text).unwrap_or(text);
                 let color = style
                     .visuals
                     .override_text_color
@@ -886,11 +887,11 @@ impl WidgetText {
                 ctx.fonts_mut(|f| f.layout_job(layout_job))
             }
             Self::RichText(text) => {
-                let mut layout_job = Arc::unwrap_or_clone(text).into_layout_job(
-                    style,
-                    fallback_font,
-                    default_valign,
-                );
+                let mut text = Arc::unwrap_or_clone(text);
+                if let Some(translated) = ctx.translate(&text.text) {
+                    text.text = translated;
+                }
+                let mut layout_job = text.into_layout_job(style, fallback_font, default_valign);
                 layout_job.wrap = text_wrapping;
                 layout_job.language = layout_job.language.or(language);
                 ctx.fonts_mut(|f| f.layout_job(layout_job))
@@ -1028,5 +1029,42 @@ mod tests {
     #[test]
     fn ensure_small_widget_text() {
         assert_eq!(size_of::<WidgetText>(), size_of::<String>());
+    }
+}
+
+#[cfg(test)]
+mod translator_tests {
+    use crate::{Context, RichText, WidgetText};
+
+    #[test]
+    fn widget_text_is_translated_as_it_is_laid_out() {
+        let ctx = Context::default();
+        ctx.run_ui(Default::default(), |_| {})
+            .textures_delta
+            .clear();
+        let lay = |t: WidgetText| {
+            t.into_galley_impl(
+                &ctx,
+                &ctx.global_style(),
+                crate::text::TextWrapping::default(),
+                Default::default(),
+                crate::Align::Min,
+            )
+            .text()
+            .to_owned()
+        };
+        assert_eq!(lay("Paste".into()), "Paste");
+        ctx.set_translator(Some(std::sync::Arc::new(|t: &str| {
+            (t == "Paste").then(|| "لصق".to_owned())
+        })));
+        assert_eq!(lay("Paste".into()), "لصق");
+        assert_eq!(lay(RichText::new("Paste").strong().into()), "لصق");
+        assert_eq!(
+            lay("Copy".into()),
+            "Copy",
+            "untranslated text shows as given"
+        );
+        ctx.set_translator(None);
+        assert_eq!(lay("Paste".into()), "Paste");
     }
 }
