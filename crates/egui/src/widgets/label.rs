@@ -185,7 +185,7 @@ impl Label {
         }
 
         let valign = ui.text_valign();
-        let mut layout_job = Arc::unwrap_or_clone(self.text.into_layout_job(
+        let mut layout_job = Arc::unwrap_or_clone(self.text.translated(ui.ctx()).into_layout_job(
             ui.style(),
             FontSelection::Default,
             valign,
