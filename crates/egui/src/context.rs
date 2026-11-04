@@ -1352,6 +1352,35 @@ impl Context {
 /// ## Borrows parts of [`Context`]
 /// These functions all lock the [`Context`].
 /// Please see the documentation of [`Context`] for how locking works!
+/// Translates interface text as widgets lay it out (see [`Context::set_translator`]).
+pub type Translator = alloc::sync::Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+impl Context {
+    fn translator_id() -> Id {
+        Id::NULL.with("egui_text_translator")
+    }
+
+    /// Translate the text of labels, buttons, menu items and the other widgets as they lay it
+    /// out: `translator` gets the text given to the widget and returns its translation, or `None`
+    /// to show it as given. Painter text and text edits are not translated. `None` removes it.
+    pub fn set_translator(&self, translator: Option<Translator>) {
+        self.data_mut(|d| match translator {
+            Some(t) => {
+                d.insert_temp(Self::translator_id(), t);
+            }
+            None => {
+                d.remove::<Translator>(Self::translator_id());
+            }
+        });
+    }
+
+    /// The translation of `text` by the [`Context::set_translator`] translator, if it has one.
+    pub fn translate(&self, text: &str) -> Option<String> {
+        let translator = self.data(|d| d.get_temp::<Translator>(Self::translator_id()))?;
+        translator(text)
+    }
+}
+
 impl Context {
     /// Read-only access to [`InputState`].
     ///
